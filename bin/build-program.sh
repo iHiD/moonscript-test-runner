@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+
+# Synopsis:
+# Compile a program to Lua, once, so that run-program.sh can run it many times.
+
+# Arguments:
+# $1: absolute path to the folder that holds main.moon
+
+# Output:
+# Writes a .lua file next to each .moon file in the folder.
+# Prints nothing if every file compiles.
+# Prints the compiler's messages and exits with its exit code if one doesn't.
+
+# Example:
+# ./bin/build-program.sh /absolute/path/to/program/folder/
+
+if [ -z "$1" ]; then
+    echo "usage: ./bin/build-program.sh /absolute/path/to/program/folder/"
+    exit 1
+fi
+
+input_dir="${1%/}"
+
+cd "${input_dir}" || exit 1
+
+# With --correlate, each line of a .lua file is the same line of its .moon file,
+# so an error at run time names the line the student wrote.
+options=(--correlate)
+
+# The caller can change how the files compile with a moonc transform.
+if [ -f moonc_transform.lua ]; then
+    options+=(--transform moonc_transform.lua)
+fi
+
+output="$(moonc "${options[@]}" -- *.moon 2>&1)"
+exit_code=$?
+
+if [ "${exit_code}" -ne 0 ]; then
+    printf '%s\n' "${output}" >&2
+fi
+
+exit "${exit_code}"
