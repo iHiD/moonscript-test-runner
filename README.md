@@ -64,7 +64,33 @@ The caller sets `INTEROP_CALLS` and `INTEROP_REPLIES` to the paths of two named 
 The program's output, error output and exit code are Lua's own, and an error names its line in `main.moon`.
 `bin/run-program-tests.sh` tests both scripts with the programs in `program-tests`, and `bin/run-tests-in-docker.sh` runs it after the golden tests.
 
-`bin/build-program.sh` and `bin/run-program.sh` each start by sending one line on the calls pipe, which names the runner's features: `@launched`, then `tests.results_per_test`, `tests.task_ids` and `programs.stdout`, separated by tabs.
+`bin/build-program.sh` and `bin/run-program.sh` each start by sending one line on the calls pipe, which names the runner's features: `@launched`, then `tests.results_per_test`, `tests.task_ids`, `programs.stdout` and `programs.executed_lines`, separated by tabs.
+
+#### Lines (`programs.executed_lines`)
+
+While the program runs, the runner sends each statement of `main.moon` before it runs, as `@line_started` and the line.
+After a statement has run, the runner sends each variable it changed, as `@variable_changed`, the line, the name and the value, cut to 100 characters.
+The variables are the locals of the function that is running and the globals the program adds, and only names that appear in `main.moon`.
+So MoonScript's own variables, such as `_exp_0` for a `switch`, are left out.
+A variable is sent once it has a value, so the `nil` that MoonScript gives a name before it assigns a function isn't sent.
+A string's value is in double quotes, and a table's shows its first entries.
+A class shows as its name, and an object as its class's name and its fields, such as `Dog {n = 3}`.
+A function's parameters are sent on its line, and the changes made by a function's last line are sent as it returns.
+After 10,000 lines the runner sends `@lines_stopped` and the line, and the program carries on without being traced.
+
+`program/trace_lines.lua` does this with `debug.sethook`, and `bin/run-program.sh` loads it with `lua -l trace_lines`.
+Lua runs a function's definition on the function's last line, and a table written over three lines on each of them.
+So after `main.moon` compiles, `bin/build-program.sh` runs `program/line_map.lua`, which reads MoonScript's syntax tree and writes `main.trace.lua`.
+That file lists, for each function, the lines where its statements start, and every word in `main.moon`.
+The tracer sends each line Lua runs as the line where its statement starts, in the function that is running.
+
+Some lines can still be wrong:
+
+- Lua runs `return move()` as a tail call, which drops the function's frame, and MoonScript returns a function's last expression.
+  So a world call or print on a function's last line names the line that called the function.
+  The worlds repo's `moonc_transform.lua` compiles that `return` so that it keeps the frame.
+- `moonc --correlate` puts a class's code on fewer lines than the class has, so a method's lines can be off by a line or two.
+- A coroutine has no hook of its own, so its lines aren't sent.
 
 ## Benchmarking
 

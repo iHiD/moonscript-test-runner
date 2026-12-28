@@ -7,7 +7,8 @@
 # $1: absolute path to the folder that holds main.moon
 
 # Output:
-# Writes a .lua file next to each .moon file in the folder.
+# Writes a .lua file next to each .moon file in the folder, and main.trace.lua
+# for program/trace_lines.lua.
 # Prints nothing if every file compiles.
 # Prints the compiler's messages and exits with its exit code if one doesn't.
 
@@ -20,10 +21,11 @@ if [ -z "$1" ]; then
 fi
 
 if [ -n "${INTEROP_CALLS:-}" ]; then
-    printf '@launched\ttests.results_per_test\ttests.task_ids\tprograms.stdout\n' > "${INTEROP_CALLS}"
+    printf '@launched\ttests.results_per_test\ttests.task_ids\tprograms.stdout\tprograms.executed_lines\n' > "${INTEROP_CALLS}"
 fi
 
 input_dir="${1%/}"
+program_dir="$(cd "$(dirname "${0}")/../program" && pwd)"
 
 cd "${input_dir}" || exit 1
 
@@ -41,6 +43,9 @@ exit_code=$?
 
 if [ "${exit_code}" -ne 0 ]; then
     printf '%s\n' "${output}" >&2
+elif [ -f main.moon ]; then
+    # program/trace_lines.lua reads which lines start a statement from this file.
+    lua "${program_dir}/line_map.lua" main.moon main.trace.lua
 fi
 
 exit "${exit_code}"
