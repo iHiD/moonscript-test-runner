@@ -32,6 +32,9 @@ broken_dir="$(mktemp -d)"
 cp program-tests/does-not-compile/* "${broken_dir}"
 transform_dir="$(mktemp -d)"
 cp program-tests/transform/* "${transform_dir}"
+tail_call_dir="$(mktemp -d)"
+cp program-tests/tail-call/* "${tail_call_dir}"
+program_dir="${maze_dir}"
 
 # Runs the built program, answers each call with the next argument (or "ok"
 # once they run out), and compares the calls, the output and the exit code.
@@ -43,7 +46,7 @@ function check {
   mkfifo "${work_dir}/calls" "${work_dir}/replies"
 
   INTEROP_CALLS="${work_dir}/calls" INTEROP_REPLIES="${work_dir}/replies" \
-    bin/run-program.sh "${maze_dir}" > "${work_dir}/output" 2>&1 &
+    bin/run-program.sh "${program_dir}" > "${work_dir}/output" 2>&1 &
   local pid=$!
 
   exec 3< "${work_dir}/calls" 4> "${work_dir}/replies"
@@ -111,5 +114,11 @@ if [[ "${build_exit_code}" == 0 && "$(lua "${transform_dir}/main.lua")" == "tran
 else
   fail "${name}" "exit code: ${build_exit_code}" "output: ${build_output}"
 fi
+
+program_dir="${tail_call_dir}"
+bin/build-program.sh "${tail_call_dir}"
+
+check "a call on a function's last line and the file's last line names its own line" \
+  "${launched}"$'program_started\t1\nmove\t3\nmove\t6\n' "" 0
 
 exit ${exit_code}
