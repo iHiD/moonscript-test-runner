@@ -64,7 +64,30 @@ The caller sets `INTEROP_CALLS` and `INTEROP_REPLIES` to the paths of two named 
 The program's output, error output and exit code are Lua's own, and an error names its line in `main.moon`.
 `bin/run-program-tests.sh` tests both scripts with the programs in `program-tests`, and `bin/run-tests-in-docker.sh` runs it after the golden tests.
 
-`bin/build-program.sh` and `bin/run-program.sh` each start by sending one line on the calls pipe, which names the runner's features: `@launched`, then `tests.results_per_test`, `tests.task_ids` and `programs.stdout`, separated by tabs.
+`bin/build-program.sh` and `bin/run-program.sh` each start by sending one line on the calls pipe, which names the runner's features: `@launched`, then `tests.results_per_test`, `tests.task_ids`, `programs.stdout` and `programs.stdout_per_line`, separated by tabs.
+
+#### Output (`programs.stdout_per_line`)
+
+Each `print`, `io.write` and `io.stdout\write` reaches the caller as a `stdout_written` event on the calls pipe, in order with the world's calls.
+The event's fields are the line of `main.moon` that printed and the text.
+A print from inside a function names the line in the function, and a print from a module names the line in `main.moon` that led there.
+The text goes to the pipe in place of the program's output.
+
+```
+@stdout_written	8	start\n
+@stdout_written	4	walking\n
+move	5
+@stdout_written	10	a\t1\n
+```
+
+`bin/run-program.sh` loads `program/stdout_per_line.lua`, a copy of the Lua runner's file, with `lua -l stdout_per_line`.
+It puts its own `print` and `io.write` in place, and its own `write` method for files, which sends a write to `io.stdout` and passes any other file's on.
+It finds the line with `debug.getinfo`.
+A subprocess's output, such as from `os.execute`, still goes to the program's output.
+
+Lua runs `return print(s)` as a tail call, which drops the function's frame, and MoonScript returns a function's last expression.
+So a print on a function's last line names the line that called the function, and a print on the file's last line has no line.
+The worlds repo's `moonc_transform.lua` compiles that `return` so that it keeps the frame.
 
 ## Benchmarking
 
