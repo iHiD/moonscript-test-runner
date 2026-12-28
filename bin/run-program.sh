@@ -33,4 +33,6 @@ input_dir="${1%/}"
 cd "${input_dir}" || exit 1
 
 # The compiled main.lua is loaded under the name main.moon, so an error names the student's file.
-exec lua -e 'assert(load(assert(io.open("main.lua")):read("a"), "@main.moon"))()'
+# lua-worlds is Lua built with tail calls turned off (see the Dockerfile), so
+# a call on a function's last line names its own line.
+exec lua-worlds -e 'assert(load(assert(io.open("main.lua")):read("a"), "@main.moon"))()'

@@ -18,6 +18,12 @@ RUN curl -R -O -L http://www.lua.org/ftp/lua-${LUA_VER}.tar.gz && \
     tar -zxf lua-${LUA_VER}.tar.gz && \
     cd lua-${LUA_VER} && \
     make all install && \
+    # bin/run-program.sh runs programs on a second Lua, built with tail calls
+    # turned off, so a call on a function's last line keeps the function's frame.
+    sed -i 's|if (e.k == VCALL \&\& nret == 1 \&\& !fs->bl->insidetbc) {  /\* tail call? \*/|if (0) {  /* tail calls turned off */|' src/lparser.c && \
+    grep -q 'tail calls turned off' src/lparser.c && \
+    make clean all && \
+    cp src/lua /usr/local/bin/lua-worlds && \
     cd .. && \
     rm lua-${LUA_VER}.tar.gz && \
     rm -rf lua-${LUA_VER}
