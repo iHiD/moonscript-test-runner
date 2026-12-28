@@ -25,12 +25,14 @@ fi
 # the pipe until it closes also reads the program's calls.
 if [ -n "${INTEROP_CALLS:-}" ]; then
     exec 9> "${INTEROP_CALLS}"
-    printf '@launched\ttests.results_per_test\ttests.task_ids\tprograms.stdout\n' >&9
+    printf '@launched\ttests.results_per_test\ttests.task_ids\tprograms.stdout\tprograms.structured_errors\n' >&9
 fi
 
 input_dir="${1%/}"
+bin_dir="$(cd "$(dirname "${0}")" && pwd)"
 
 cd "${input_dir}" || exit 1
 
-# The compiled main.lua is loaded under the name main.moon, so an error names the student's file.
-exec lua -e 'assert(load(assert(io.open("main.lua")):read("a"), "@main.moon"))()'
+# bin/run-program.lua loads the compiled main.lua under the name main.moon, so
+# an error names the student's file, and sends the error to the caller as data.
+exec lua "${bin_dir}/run-program.lua"
