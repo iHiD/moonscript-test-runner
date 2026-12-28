@@ -64,7 +64,41 @@ The caller sets `INTEROP_CALLS` and `INTEROP_REPLIES` to the paths of two named 
 The program's output, error output and exit code are Lua's own, and an error names its line in `main.moon`.
 `bin/run-program-tests.sh` tests both scripts with the programs in `program-tests`, and `bin/run-tests-in-docker.sh` runs it after the golden tests.
 
-`bin/build-program.sh` and `bin/run-program.sh` each start by sending one line on the calls pipe, which names the runner's features: `@launched`, then `tests.results_per_test`, `tests.task_ids` and `programs.stdout`, separated by tabs.
+`bin/build-program.sh` and `bin/run-program.sh` each start by sending one line on the calls pipe, which names the runner's features: `@launched`, then `tests.results_per_test`, `tests.task_ids`, `programs.stdout` and `programs.structured_errors`, separated by tabs.
+
+#### Errors (`programs.structured_errors`)
+
+If a file doesn't compile, `bin/build-program.sh` passes `moonc`'s messages to `bin/compile-error.lua`, which sends the first error as `@error_raised` on the calls pipe.
+An error in `main.moon` comes before an error in another file.
+The event's fields are the kind, the line, the type and the message, then pairs of a name and a value: `file`, `start_column` and `raw`, which is what `moonc` printed.
+The kind is `syntax` when MoonScript can't parse the file, with the message `failed to parse`, and `compile` when it parses but doesn't compile.
+MoonScript's errors have no type, so the type is always empty.
+A compile error's column can be on the space before the code it names, so the script moves it to the code.
+
+```
+@error_raised	syntax	3		failed to parse	file	main.moon	start_column	7	raw	main.moon\tfailed to parse at line 3, column 7:\n    y = = 2\n        ^
+@error_raised	compile	2		Short-dot syntax must be called within a with block	file	main.moon	start_column	5	raw	...
+```
+
+`bin/run-program.sh` runs `bin/run-program.lua`, a copy of the Lua runner's script, which loads the compiled `main.lua` under the name `main.moon`.
+If Lua can't load it, the script sends a `syntax` error.
+If the program raises an error that nothing catches, it sends a `runtime` error, then an `@error_frame_added` for each place in `main.moon` that was running, innermost first, with the line, the file and the function's name.
+Lua's message still goes to the error output, and the program exits with code 1.
+
+```
+@error_raised	runtime	4		attempt to index a nil value (field 'deeper')	file	main.moon	raw	lua: main.moon:4: ...
+@error_frame_added	4	main.moon	boom
+@error_frame_added	8	main.moon	walk
+@error_frame_added	11	main.moon	
+```
+
+Some errors name the wrong place:
+
+- Lua runs `return walk()` as a tail call, which drops the function's frame, and MoonScript returns a function's last expression.
+  So a function whose last line is a call has no frame, and the file's last line has none either.
+  The worlds repo's `moonc_transform.lua` compiles that `return` so that it keeps the frame.
+- `moonc --correlate` can join two lines, so a load error in the compiled Lua, such as `break` outside a loop, can name the line before.
+- A program that calls `os.exit`, or that the library stops after a failed call, sends no error.
 
 ## Benchmarking
 

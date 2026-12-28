@@ -19,11 +19,15 @@ if [ -z "$1" ]; then
     exit 1
 fi
 
+# The script keeps this end of the calls pipe open, so a caller that reads the
+# pipe until it closes also reads the compile error that follows.
 if [ -n "${INTEROP_CALLS:-}" ]; then
-    printf '@launched\ttests.results_per_test\ttests.task_ids\tprograms.stdout\n' > "${INTEROP_CALLS}"
+    exec 9> "${INTEROP_CALLS}"
+    printf '@launched\ttests.results_per_test\ttests.task_ids\tprograms.stdout\tprograms.structured_errors\n' >&9
 fi
 
 input_dir="${1%/}"
+bin_dir="$(cd "$(dirname "${0}")" && pwd)"
 
 cd "${input_dir}" || exit 1
 
@@ -41,6 +45,8 @@ exit_code=$?
 
 if [ "${exit_code}" -ne 0 ]; then
     printf '%s\n' "${output}" >&2
+    # bin/compile-error.lua sends the first error to the caller as data.
+    printf '%s\n' "${output}" | lua "${bin_dir}/compile-error.lua"
 fi
 
 exit "${exit_code}"
