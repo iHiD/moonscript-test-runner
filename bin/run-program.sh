@@ -25,12 +25,15 @@ fi
 # the pipe until it closes also reads the program's calls.
 if [ -n "${INTEROP_CALLS:-}" ]; then
     exec 9> "${INTEROP_CALLS}"
-    printf '@launched\ttests.results_per_test\ttests.task_ids\tprograms.stdout\n' >&9
+    printf '@launched\ttests.results_per_test\ttests.task_ids\tprograms.stdout\tprograms.stdout_per_line\n' >&9
 fi
 
 input_dir="${1%/}"
+# Lua loads program/stdout_per_line.lua before main.lua, and it sends each
+# print to the caller.
+program_dir="$(cd "$(dirname "${0}")/../program" && pwd)"
 
 cd "${input_dir}" || exit 1
 
 # The compiled main.lua is loaded under the name main.moon, so an error names the student's file.
-exec lua -e 'assert(load(assert(io.open("main.lua")):read("a"), "@main.moon"))()'
+LUA_PATH="${program_dir}/?.lua;;" exec lua -l stdout_per_line -e 'assert(load(assert(io.open("main.lua")):read("a"), "@main.moon"))()'
