@@ -20,11 +20,15 @@ if [ -z "$1" ]; then
     exit 1
 fi
 
+# The script keeps this end of the calls pipe open, so a caller that reads the
+# pipe until it closes also reads the compile error that follows.
 if [ -n "${INTEROP_CALLS:-}" ]; then
-    printf '@launched\ttests.results_per_test\ttests.task_ids\tprograms.stdout\tprograms.executed_lines\n' > "${INTEROP_CALLS}"
+    exec 9> "${INTEROP_CALLS}"
+    printf '@launched\ttests.results_per_test\ttests.task_ids\tprograms.stdout\tprograms.executed_lines\tprograms.structured_errors\tprograms.stdout_per_line\n' >&9
 fi
 
 input_dir="${1%/}"
+bin_dir="$(cd "$(dirname "${0}")" && pwd)"
 program_dir="$(cd "$(dirname "${0}")/../program" && pwd)"
 
 cd "${input_dir}" || exit 1
@@ -43,6 +47,8 @@ exit_code=$?
 
 if [ "${exit_code}" -ne 0 ]; then
     printf '%s\n' "${output}" >&2
+    # bin/compile-error.lua sends the first error to the caller as data.
+    printf '%s\n' "${output}" | lua "${bin_dir}/compile-error.lua"
 elif [ -f main.moon ]; then
     # program/trace_lines.lua reads which lines start a statement from this file.
     lua "${program_dir}/line_map.lua" main.moon main.trace.lua

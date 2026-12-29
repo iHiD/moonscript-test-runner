@@ -64,7 +64,7 @@ The caller sets `INTEROP_CALLS` and `INTEROP_REPLIES` to the paths of two named 
 The program's output, error output and exit code are Lua's own, and an error names its line in `main.moon`.
 `bin/run-program-tests.sh` tests both scripts with the programs in `program-tests`, and `bin/run-tests-in-docker.sh` runs it after the golden tests.
 
-`bin/build-program.sh` and `bin/run-program.sh` each start by sending one line on the calls pipe, which names the runner's features: `@launched`, then `tests.results_per_test`, `tests.task_ids`, `programs.stdout` and `programs.executed_lines`, separated by tabs.
+`bin/build-program.sh` and `bin/run-program.sh` each start by sending one line on the calls pipe, which names the runner's features: `@launched`, then `tests.results_per_test`, `tests.task_ids`, `programs.stdout`, `programs.executed_lines`, `programs.structured_errors` and `programs.stdout_per_line`, separated by tabs.
 
 #### Lines (`programs.executed_lines`)
 
@@ -91,6 +91,61 @@ Some lines can still be wrong:
   The worlds repo's `moonc_transform.lua` compiles that `return` so that it keeps the frame.
 - `moonc --correlate` puts a class's code on fewer lines than the class has, so a method's lines can be off by a line or two.
 - A coroutine has no hook of its own, so its lines aren't sent.
+#### Errors (`programs.structured_errors`)
+
+If a file doesn't compile, `bin/build-program.sh` passes `moonc`'s messages to `bin/compile-error.lua`, which sends the first error as `@error_raised` on the calls pipe.
+An error in `main.moon` comes before an error in another file.
+The event's fields are the kind, the line, the type and the message, then pairs of a name and a value: `file`, `start_column` and `raw`, which is what `moonc` printed.
+The kind is `syntax` when MoonScript can't parse the file, with the message `failed to parse`, and `compile` when it parses but doesn't compile.
+MoonScript's errors have no type, so the type is always empty.
+A compile error's column can be on the space before the code it names, so the script moves it to the code.
+
+```
+@error_raised	syntax	3		failed to parse	file	main.moon	start_column	7	raw	main.moon\tfailed to parse at line 3, column 7:\n    y = = 2\n        ^
+@error_raised	compile	2		Short-dot syntax must be called within a with block	file	main.moon	start_column	5	raw	...
+```
+
+`bin/run-program.sh` runs `bin/run-program.lua`, a copy of the Lua runner's script, which loads the compiled `main.lua` under the name `main.moon`.
+If Lua can't load it, the script sends a `syntax` error.
+If the program raises an error that nothing catches, it sends a `runtime` error, then an `@error_frame_added` for each place in `main.moon` that was running, innermost first, with the line, the file and the function's name.
+Lua's message still goes to the error output, and the program exits with code 1.
+
+```
+@error_raised	runtime	4		attempt to index a nil value (field 'deeper')	file	main.moon	raw	lua: main.moon:4: ...
+@error_frame_added	4	main.moon	boom
+@error_frame_added	8	main.moon	walk
+@error_frame_added	11	main.moon	
+```
+
+Some errors name the wrong place:
+
+- Lua runs `return walk()` as a tail call, which drops the function's frame, and MoonScript returns a function's last expression.
+  So a function whose last line is a call has no frame, and the file's last line has none either.
+  The worlds repo's `moonc_transform.lua` compiles that `return` so that it keeps the frame.
+- `moonc --correlate` can join two lines, so a load error in the compiled Lua, such as `break` outside a loop, can name the line before.
+- A program that calls `os.exit`, or that the library stops after a failed call, sends no error.
+#### Output (`programs.stdout_per_line`)
+
+Each `print`, `io.write` and `io.stdout\write` reaches the caller as a `stdout_written` event on the calls pipe, in order with the world's calls.
+The event's fields are the line of `main.moon` that printed and the text.
+A print from inside a function names the line in the function, and a print from a module names the line in `main.moon` that led there.
+The text goes to the pipe in place of the program's output.
+
+```
+@stdout_written	8	start\n
+@stdout_written	4	walking\n
+move	5
+@stdout_written	10	a\t1\n
+```
+
+`bin/run-program.sh` loads `program/stdout_per_line.lua`, a copy of the Lua runner's file, with `lua -l stdout_per_line`.
+It puts its own `print` and `io.write` in place, and its own `write` method for files, which sends a write to `io.stdout` and passes any other file's on.
+It finds the line with `debug.getinfo`.
+A subprocess's output, such as from `os.execute`, still goes to the program's output.
+
+Lua runs `return print(s)` as a tail call, which drops the function's frame, and MoonScript returns a function's last expression.
+So a print on a function's last line names the line that called the function, and a print on the file's last line has no line.
+The worlds repo's `moonc_transform.lua` compiles that `return` so that it keeps the frame.
 
 ## Benchmarking
 

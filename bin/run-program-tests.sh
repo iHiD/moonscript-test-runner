@@ -14,7 +14,7 @@
 set -uo pipefail
 
 # bin/run-program.sh sends this line before the program starts.
-launched=$'@launched\ttests.results_per_test\ttests.task_ids\tprograms.stdout\tprograms.executed_lines\n'
+launched=$'@launched\ttests.results_per_test\ttests.task_ids\tprograms.stdout\tprograms.executed_lines\tprograms.structured_errors\tprograms.stdout_per_line\n'
 # The first checks compare only the world's calls, and leave out the lines.
 keep_lines=false
 exit_code=0
@@ -38,6 +38,8 @@ trace_dir="$(mktemp -d)"
 cp program-tests/trace/* "${trace_dir}"
 trace_limit_dir="$(mktemp -d)"
 cp program-tests/trace-limit/* "${trace_limit_dir}"
+output_dir="$(mktemp -d)"
+cp program-tests/output/* "${output_dir}"
 program_dir="${maze_dir}"
 
 # Runs the built program, answers each call with the next argument (or "ok"
@@ -53,7 +55,7 @@ function check {
     bin/run-program.sh "${program_dir}" > "${work_dir}/output" 2>&1 &
   local pid=$!
 
-  exec 3< "${work_dir}/calls" 4> "${work_dir}/replies"
+  exec 4<> "${work_dir}/replies" 3< "${work_dir}/calls"
   while IFS= read -r line <&3; do
     if [[ "${keep_lines}" == true || ! "${line}" =~ ^@(line_started|variable_changed|lines_stopped)$'\t' ]]; then
       calls+="${line}"$'\n'
@@ -88,11 +90,11 @@ else
 fi
 
 check "calls carry their lines and replies reach the program" \
-  "${launched}"$'program_started\t1\nmove\t3\ncan_move\t4\nturn_left\t5\n' "finished" 3 \
+  "${launched}"$'program_started\t1\nmove\t3\ncan_move\t4\nturn_left\t5\n@stdout_written\t9\tfinished\\n\n' "" 3 \
   'ok' 'ok' 'ok\ttrue' 'ok'
 
 check "a false reply takes the other branch" \
-  "${launched}"$'program_started\t1\nmove\t3\ncan_move\t4\nturn_right\t7\n' "finished" 3 \
+  "${launched}"$'program_started\t1\nmove\t3\ncan_move\t4\nturn_right\t7\n@stdout_written\t9\tfinished\\n\n' "" 3 \
   'ok' 'ok' 'ok\tfalse' 'ok'
 
 check "an error reply stops the program with exit code 1" \
@@ -148,5 +150,47 @@ if [[ "${started}" == 10000 && "${before_last}" == $'@lines_stopped\t4' && "${la
 else
   fail "lines stop being sent after 10,000" "${started} lines, then $(printf '%q %q' "${before_last}" "${last}")"
 fi
+# Builds a copy of program-tests/maze with its main.moon replaced by $2, and
+# compares the events the build sends.
+function check_build {
+  local name="${1}" main="${2}" expected_calls="${3}"
+  local work_dir line calls=""
+  work_dir="$(mktemp -d)"
+  mkfifo "${work_dir}/calls"
+  cp program-tests/maze/* "${work_dir}"
+  printf '%s' "${main}" > "${work_dir}/main.moon"
+  INTEROP_CALLS="${work_dir}/calls" bin/build-program.sh "${work_dir}" > /dev/null 2>&1 &
+  while IFS= read -r line; do
+    calls+="${line}"$'\n'
+  done < "${work_dir}/calls"
+  wait
+  if [[ "${calls}" == "${expected_calls}" ]]; then
+    echo "${name}: passed"
+  else
+    fail "${name}" "calls: expected $(printf '%q' "${expected_calls}"), got $(printf '%q' "${calls}")"
+  fi
+}
+
+check_build "a syntax error is sent as data" $'x = 1\nif x\n  y = = 2\n' \
+  "${launched}"$'@error_raised\tsyntax\t3\t\tfailed to parse\tfile\tmain.moon\tstart_column\t7\traw\tmain.moon\\tfailed to parse at line 3, column 7:\\n    y = = 2\\n        ^\n'
+
+check_build "a compile error is sent as data, with its column on the code" $'x = 1\nz = .foo\n' \
+  "${launched}"$'@error_raised\tcompile\t2\t\tShort-dot syntax must be called within a with block\tfile\tmain.moon\tstart_column\t5\traw\tmain.moon\\tfailed to compile: Short-dot syntax must be called within a with block at line 2, column 4:\\n  z = .foo\\n     ^\n'
+
+errors_dir="$(mktemp -d)"
+cp program-tests/errors/* "${errors_dir}"
+bin/build-program.sh "${errors_dir}"
+keep_lines=false
+program_dir="${errors_dir}"
+
+check "an error is sent with the places in main.moon that led to it" \
+  "${launched}"$'program_started\t1\nmove\t7\n@error_raised\truntime\t4\t\tattempt to index a nil value (field \'deeper\')\tfile\tmain.moon\traw\tlua: main.moon:4: attempt to index a nil value (field \'deeper\')\\nstack traceback:\\n\\tmain.moon:4: in upvalue \'boom\'\\n\\tmain.moon:8: in local \'walk\'\\n\\tmain.moon:11: in main chunk\\n\\t[C]: in ?\n@error_frame_added\t4\tmain.moon\tboom\n@error_frame_added\t8\tmain.moon\twalk\n@error_frame_added\t11\tmain.moon\t\n' \
+  $'lua: main.moon:4: attempt to index a nil value (field \'deeper\')\nstack traceback:\n\tmain.moon:4: in upvalue \'boom\'\n\tmain.moon:8: in local \'walk\'\n\tmain.moon:11: in main chunk\n\t[C]: in ?' 1
+program_dir="${output_dir}"
+bin/build-program.sh "${output_dir}"
+
+check "each print is sent with the line that printed it" \
+  "${launched}"$'program_started\t1\n@stdout_written\t8\tstart\\n\n@stdout_written\t4\twalking\\n\nmove\t5\n@stdout_written\t10\ta\\t1\\n\nturn_left\t11\n@stdout_written\t12\tc\\\\1\\n\n@stdout_written\t13\td\\n\n' \
+  $'to the error output\nfrom a subprocess' 0
 
 exit ${exit_code}
